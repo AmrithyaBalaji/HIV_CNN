@@ -221,3 +221,50 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ============================================================
+# Project-specific (HIV_CNN)
+# ============================================================
+
+# IDE
+.idea/
+.vscode/
+
+# Model checkpoints / weights
+*.ckpt
+*.pt
+*.pth
+*.h5
+*.onnx
+*.safetensors
+**/F-checkpoints/
+**/checkpoints/
+
+# Training logs (Lightning / TensorBoard)
+**/F-logs/
+**/lightning_logs/
+events.out.tfevents.*
+hparams.yaml
+
+# Datasets and generated data
+Sibling_datasets/Merged_datasets_*/
+*.bin
+*.npy
+*.npz
+*.csv
+*.tsv
+*.parquet
+*.pkl
+*.pickle
+*.h5ad
+*_rgb_mean.txt
+*_rgb_std.txt
+
+# Large binary documents (presentations, reports)
+*.pptx
+*.pdf
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
