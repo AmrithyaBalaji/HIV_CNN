@@ -43,10 +43,13 @@ The test split is held out from both training and cross-validation. **V9's `Fold
 `SimpleCNN` is made of four blocks. Each block has two 3×3 convolution + BatchNorm + ReLU layers followed by a 2×2 max-pool, and the blocks have 32, 64, 128 and 256 channels. After the blocks come global average pooling, dropout of 0.3 and a linear layer with 2 outputs. That makes about **1.2 M parameters** with no pretraining. For comparison, ResNet-50 has about 23 M.
 
 Training:
-- **Loss:** cross-entropy with balanced class weights and label smoothing of 0.2
-- **Optimiser:** AdamW (learning rate 1e-3, weight decay 1e-4) with cosine annealing down to 5% of the starting learning rate
+- **Loss:** cross-entropy with balanced class weights and label smoothing of 0.05
+- **Dropout:** 0.1
+- **Optimiser:** AdamW (peak learning rate 3e-3, weight decay 1e-4)
+- **Learning-rate schedule:** 5 epochs of linear warmup, then a cosine decay to 5% of the peak, updated every step
+- **Weight averaging:** an exponential moving average (EMA, decay 0.995) of the weights is used for validation, checkpoint selection, calibration and evaluation
 - **Augmentation:** RandomResizedCrop (70–100% of the image), horizontal and vertical flips, Gaussian blur, fluorescence intensity/gamma jitter and background shift
-- **Checkpoint:** the epoch with the best `Val Accuracy` is kept. Early stopping uses a patience of 20 epochs, and the seed is 42.
+- **Checkpoint:** up to 150 epochs. The epoch with the lowest `Val CE loss` is kept, early stopping uses a patience of 25 epochs, and the seed is 42.
 - **Calibration:** after training, temperature scaling is fitted on the validation set with LBFGS. It changes the confidence values (ECE, Brier score) but never the predicted class.
 
 ## Setup
@@ -81,7 +84,7 @@ python evaluate_cnn.py --finetuning_id F-CNN-01
 python compare_cnn.py --results_dir <model_root>/CNN-scratch/F-CNN-01_results
 ```
 
-Training options: `--epochs` (25), `--batch_size` (32), `--lr`, `--weight_decay`, `--label_smoothing`, `--dropout`, `--patience`, `--num_workers` (8), `--seed`. The values in brackets are the defaults.
+Training options: `--epochs` (150), `--batch_size` (32), `--lr` (3e-3), `--warmup_epochs` (5), `--weight_decay` (1e-4), `--label_smoothing` (0.05), `--dropout` (0.1), `--ema_decay` (0.995, 0 turns it off), `--monitor` (`Val CE loss`) with `--mode` (min), `--patience` (25), `--num_workers` (8), `--seed` (42). The values in brackets are the defaults.
 
 ### Outputs
 

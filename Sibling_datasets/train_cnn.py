@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pytorch_lightning as pl
 import torch
+import torch.nn.functional as F
 from pytorch_lightning import Trainer
 from pytorch_lightning import loggers as pl_loggers
 from pytorch_lightning.callbacks import EarlyStopping, ModelCheckpoint, TQDMProgressBar
@@ -138,15 +139,20 @@ def parse_args() -> argparse.Namespace:
     add_common_args(parser)
 
     group = parser.add_argument_group("training")
-    group.add_argument("--epochs", type=int, default=25)
+    group.add_argument("--epochs", type=int, default=150)
     group.add_argument("--batch_size", type=int, default=32)
-    group.add_argument("--lr", type=float, default=1e-3)
+    group.add_argument("--lr", type=float, default=3e-3, help="Peak learning rate, reached after warmup.")
+    group.add_argument("--warmup_epochs", type=int, default=5,
+                       help="Linear learning-rate warmup before the cosine decay.")
     group.add_argument("--weight_decay", type=float, default=1e-4)
-    group.add_argument("--label_smoothing", type=float, default=0.2)
-    group.add_argument("--dropout", type=float, default=0.3)
-    group.add_argument("--monitor", type=str, default="Val Accuracy")
-    group.add_argument("--mode", type=str, default="max", choices=["min", "max"])
-    group.add_argument("--patience", type=int, default=20)
+    group.add_argument("--label_smoothing", type=float, default=0.05)
+    group.add_argument("--dropout", type=float, default=0.1)
+    group.add_argument("--ema_decay", type=float, default=0.995,
+                       help="Decay of the weight EMA used for validation and the saved model. 0 turns it off.")
+    group.add_argument("--monitor", type=str, default="Val CE loss",
+                       help="Metric that picks the best epoch and drives early stopping.")
+    group.add_argument("--mode", type=str, default="min", choices=["min", "max"])
+    group.add_argument("--patience", type=int, default=25)
     group.add_argument("--num_workers", type=int, default=8)
     group.add_argument("--seed", type=int, default=42)
     # resolve_args runs per dataset in main(), since it depends on dataset_dir.
@@ -165,6 +171,16 @@ def make_loaders(args: argparse.Namespace, fold: str):
     train_loader = DataLoader(train_set, shuffle=True, **loader_kwargs)
     val_loader = DataLoader(val_set, shuffle=False, **loader_kwargs)
     return train_loader, val_loader, train_set.class_weights
+
+
+@torch.no_grad()
+def validation_metrics(model: CNNClassifier, val_loader) -> dict:
+    """Val CE loss and Val Accuracy of the model as it is now, computed as in validation_step."""
+    logits, labels = model._collect_logits(val_loader)
+    logits = logits / model.temperature
+    loss = F.cross_entropy(logits, labels, weight=model.class_weights, label_smoothing=model.label_smoothing)
+    acc = (logits.argmax(dim=1) == labels).float().mean()
+    return {"Val CE loss": loss.item(), "Val Accuracy": acc.item()}
 
 
 def write_summary(path, model, args, temperature: float, final_metrics: dict) -> None:
@@ -188,7 +204,8 @@ def train_one(args: argparse.Namespace, fold: str) -> None:
 
     train_loader, val_loader, class_weights = make_loaders(args, fold)
     model = CNNClassifier(lr=args.lr, weight_decay=args.weight_decay, label_smoothing=args.label_smoothing,
-                          dropout=args.dropout, class_weights=class_weights)
+                          dropout=args.dropout, class_weights=class_weights,
+                          warmup_epochs=args.warmup_epochs, ema_decay=args.ema_decay)
 
     checkpoint = ModelCheckpoint(dirpath=ckpt_dir, filename=f"{args.pretext_id}_{args.finetuning_id}",
                                  monitor=args.monitor, mode=args.mode, save_top_k=1, save_last=True)
@@ -203,7 +220,6 @@ def train_one(args: argparse.Namespace, fold: str) -> None:
     )
     trainer.fit(model, train_loader, val_loader)
     final_metrics = dict(trainer.callback_metrics)  # last epoch, as in finetuning.py
-    final_metrics[f"Best {args.monitor}"] = checkpoint.best_model_score
 
     # Lightning leaves the last-epoch weights in memory: go back to the best epoch.
     best = torch.load(checkpoint.best_model_path, map_location="cpu", weights_only=False)
@@ -214,6 +230,8 @@ def train_one(args: argparse.Namespace, fold: str) -> None:
     if not trainer.is_global_zero:
         return
     model.to("cuda" if torch.cuda.is_available() else "cpu")
+    # Both validation metrics of the selected epoch (before calibration), whichever one was monitored.
+    final_metrics.update({f"Best {k}": v for k, v in validation_metrics(model, val_loader).items()})
     temperature = model.calibrate_temperature(val_loader)
     logger.info(f"Calibrated temperature: {temperature:.4f}")
 
