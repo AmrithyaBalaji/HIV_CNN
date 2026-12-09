@@ -1,0 +1,94 @@
+MODEL SUMMARY
+================================================================================
+   | Name             | Type              | Params | Mode | FLOPs
+-----------------------------------------------------------------------
+0  | net              | SimpleCNN         | 1.2 M  | eval | 0    
+1  | net.features     | Sequential        | 1.2 M  | eval | 0    
+2  | net.features.0   | Sequential        | 10.2 K | eval | 0    
+3  | net.features.0.0 | Conv2d            | 864    | eval | 0    
+4  | net.features.0.1 | BatchNorm2d       | 64     | eval | 0    
+5  | net.features.0.2 | ReLU              | 0      | eval | 0    
+6  | net.features.0.3 | Conv2d            | 9.2 K  | eval | 0    
+7  | net.features.0.4 | BatchNorm2d       | 64     | eval | 0    
+8  | net.features.0.5 | ReLU              | 0      | eval | 0    
+9  | net.features.0.6 | MaxPool2d         | 0      | eval | 0    
+10 | net.features.1   | Sequential        | 55.6 K | eval | 0    
+11 | net.features.1.0 | Conv2d            | 18.4 K | eval | 0    
+12 | net.features.1.1 | BatchNorm2d       | 128    | eval | 0    
+13 | net.features.1.2 | ReLU              | 0      | eval | 0    
+14 | net.features.1.3 | Conv2d            | 36.9 K | eval | 0    
+15 | net.features.1.4 | BatchNorm2d       | 128    | eval | 0    
+16 | net.features.1.5 | ReLU              | 0      | eval | 0    
+17 | net.features.1.6 | MaxPool2d         | 0      | eval | 0    
+18 | net.features.2   | Sequential        | 221 K  | eval | 0    
+19 | net.features.2.0 | Conv2d            | 73.7 K | eval | 0    
+20 | net.features.2.1 | BatchNorm2d       | 256    | eval | 0    
+21 | net.features.2.2 | ReLU              | 0      | eval | 0    
+22 | net.features.2.3 | Conv2d            | 147 K  | eval | 0    
+23 | net.features.2.4 | BatchNorm2d       | 256    | eval | 0    
+24 | net.features.2.5 | ReLU              | 0      | eval | 0    
+25 | net.features.2.6 | MaxPool2d         | 0      | eval | 0    
+26 | net.features.3   | Sequential        | 885 K  | eval | 0    
+27 | net.features.3.0 | Conv2d            | 294 K  | eval | 0    
+28 | net.features.3.1 | BatchNorm2d       | 512    | eval | 0    
+29 | net.features.3.2 | ReLU              | 0      | eval | 0    
+30 | net.features.3.3 | Conv2d            | 589 K  | eval | 0    
+31 | net.features.3.4 | BatchNorm2d       | 512    | eval | 0    
+32 | net.features.3.5 | ReLU              | 0      | eval | 0    
+33 | net.features.3.6 | MaxPool2d         | 0      | eval | 0    
+34 | net.classifier   | Sequential        | 514    | eval | 0    
+35 | net.classifier.0 | AdaptiveAvgPool2d | 0      | eval | 0    
+36 | net.classifier.1 | Flatten           | 0      | eval | 0    
+37 | net.classifier.2 | Dropout           | 0      | eval | 0    
+38 | net.classifier.3 | Linear            | 514    | eval | 0    
+-----------------------------------------------------------------------
+1.2 M     Trainable params
+1         Non-trainable params
+1.2 M     Total params
+4.695     Total estimated model params size (MB)
+0         Modules in train mode
+39        Modules in eval mode
+0         Total Flops
+
+
+ARGS
+================================================================================
+model_root: D:\abalaji\hiv\SSL_HIV\MODELS
+pretext_id: CNN-scratch
+finetuning_id: F-CNN-01_V7
+dataset_root: D:\abalaji\hiv\SSL_HIV\Sibling_datasets
+dataset_dir: Merged_datasets_V7
+datafile_base_name: merged_screenings_(0_1)_
+rgb_mean: merged_screenings_(0_1)_train_rgb_mean.txt
+rgb_std: merged_screenings_(0_1)_train_rgb_std.txt
+datasets: None
+exclude_datasets: ['V9']
+kcv: True
+kcv_folds: 5
+kcv_single_fold: -1
+kcv_bins: D:\abalaji\hiv\SSL_HIV\Sibling_datasets\Merged_datasets_V7\Folds
+epochs: 25
+batch_size: 32
+lr: 0.001
+weight_decay: 0.0001
+label_smoothing: 0.2
+dropout: 0.3
+monitor: Val Accuracy
+mode: max
+patience: 20
+num_workers: 8
+seed: 42
+
+
+CALIBRATION
+================================================================================
+temperature: 0.6260703206062317
+
+
+FINAL METRICS
+================================================================================
+Val CE loss: 0.49127712845802307
+Val Accuracy: 0.8730158805847168
+Cross Entropy loss: 0.5359501242637634
+Train Acc: 0.8052120208740234
+Best Val Accuracy: 0.8730158805847168

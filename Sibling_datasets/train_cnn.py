@@ -46,11 +46,11 @@ logger = logging.getLogger("train_cnn")
 
 def add_common_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     group = parser.add_argument_group("paths and data")
-    group.add_argument("--model_root", type=Path, default=Path(r"C:\abalaji_hiv\SSL_HIV\MODELS"))
+    group.add_argument("--model_root", type=Path, default=Path(r"D:\abalaji\HIV_CNN\MODELS"))
     group.add_argument("--pretext_id", type=str, default="CNN-scratch",
                        help="Top-level output folder. No pretext training is involved for the CNN.")
     group.add_argument("--finetuning_id", type=str, default="F-CNN-01")
-    group.add_argument("--dataset_root", type=Path, default=Path(r"C:\abalaji_hiv\SSL_HIV\Sibling_datasets"))
+    group.add_argument("--dataset_root", type=Path, default=Path(r"D:\abalaji\HIV_CNN\Sibling_datasets"))
     group.add_argument("--dataset_dir", type=Path, default=Path("Merged_datasets_V10"))
     group.add_argument("--datafile_base_name", type=str, default="merged_screenings_(0_1)_")
     group.add_argument("--rgb_mean", type=Path, default=Path("merged_screenings_(0_1)_train_rgb_mean.txt"))
