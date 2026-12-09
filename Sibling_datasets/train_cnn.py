@@ -1,8 +1,8 @@
-"""Train SimpleCNN from scratch on the sibling datasets.
+"""Training SimpleCNN from scratch on the sibling datasets.
 
-Data loading, augmentation and normalisation come from data_cnn.py, which uses the same
-logic as finetuning.py, so results are directly comparable with the SimCLR ResNet-50 runs. Outputs use the same layout as finetuning.py, so evaluate_cnn.py can
-reuse performance.py:
+Loading, augmenting and normalising the data with data_cnn.py, which follows finetuning.py,
+so the results compare directly with the SimCLR ResNet-50 runs. The outputs use the layout
+of finetuning.py, so evaluate_cnn.py can reuse performance.py:
 
     <model_root>/<pretext_id>/<finetuning_id>_<V>[/<fold>]/
         F-checkpoints/                                  best epoch + last epoch
@@ -42,7 +42,7 @@ from data_cnn import BinDataset, Transforms
 logger = logging.getLogger("train_cnn")
 
 
-# ---------- Arguments and paths (also used by evaluate_cnn.py) ---------- #
+# Arguments and paths. evaluate_cnn.py and screen_drugs_cnn.py import these, so keep their signatures stable.
 
 def add_common_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     group = parser.add_argument_group("paths and data")
@@ -64,7 +64,8 @@ def add_common_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
                        help="Dataset versions to skip when --datasets is not given.")
 
     group = parser.add_argument_group("k-fold cross-validation")
-    # The Folds/ splits are used by default; --kcv is still accepted and changes nothing.
+    # Keeping --kcv only so older command lines still run: the Folds/ splits are already the
+    # default, and --no_kcv turns them off.
     group.add_argument("--kcv", action="store_true", default=True, help="Use the Folds/ splits (default).")
     group.add_argument("--no_kcv", dest="kcv", action="store_false",
                        help="Use the plain train/val splits instead of Folds/.")
@@ -76,15 +77,15 @@ def add_common_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
 
 
 def dataset_tag(dataset_dir: Path) -> str:
-    """Short name of a dataset version: 'Merged_datasets_V13' -> 'V13'; other names are kept as they are."""
+    """Shortening a dataset folder to its version: 'Merged_datasets_V13' -> 'V13'. Other names are returned unchanged."""
     match = re.search(r"_(V\d+)$", Path(dataset_dir).name)
     return match.group(1) if match else Path(dataset_dir).name
 
 
 def resolve_args(args: argparse.Namespace) -> argparse.Namespace:
-    """Fill in defaults that depend on other arguments.
+    """Filling in the defaults that depend on other arguments.
 
-    The dataset version is appended to finetuning_id (F-CNN-01 -> F-CNN-01_V13), so runs on
+    Appending the dataset version to finetuning_id (F-CNN-01 -> F-CNN-01_V13), so runs on
     different versions get their own folder and file names and never overwrite each other.
     """
     if args.kcv_bins is None:
@@ -96,7 +97,10 @@ def resolve_args(args: argparse.Namespace) -> argparse.Namespace:
 
 
 def datasets_to_run(args: argparse.Namespace) -> list[Path]:
-    """--datasets if given, else every Merged_datasets_V* folder except the excluded versions, by version."""
+    """Returning --datasets if given, else every Merged_datasets_V* folder except the excluded versions.
+
+    Sorting by version number, so V7 comes before V10 (a string sort would put V10 first).
+    """
     if args.datasets:
         return list(args.datasets)
     found = [p for p in Path(args.dataset_root).glob("Merged_datasets_V*")
@@ -106,13 +110,16 @@ def datasets_to_run(args: argparse.Namespace) -> list[Path]:
 
 
 def per_dataset_args(base_args: argparse.Namespace, dataset_dir: Path) -> argparse.Namespace:
-    """Fresh copy of the arguments for one dataset: resolve_args appends the version to
-    finetuning_id and sets kcv_bins, so it must not run twice on the same namespace."""
+    """Copying the arguments for one dataset.
+
+    A fresh copy is needed because resolve_args appends the version to finetuning_id and sets
+    kcv_bins: on a reused namespace it would append a second version.
+    """
     return resolve_args(argparse.Namespace(**{**vars(base_args), "dataset_dir": dataset_dir}))
 
 
 def folds_to_run(args: argparse.Namespace) -> list[str]:
-    """Fold suffixes in the form performance.py uses: '' for a plain run, '/k' for fold k."""
+    """Listing the fold suffixes in performance.py's format: '' for a plain run, '/k' for fold k."""
     if not args.kcv:
         return [""]
     folds = range(args.kcv_folds) if args.kcv_single_fold == -1 else [args.kcv_single_fold]
@@ -130,8 +137,6 @@ def run_dir(args: argparse.Namespace, fold: str = "") -> Path:
 def final_ckpt_name(args: argparse.Namespace) -> str:
     return f"{args.pretext_id}_{args.finetuning_id}_Final.ckpt"
 
-
-# ---------- Training ---------- #
 
 
 def parse_args() -> argparse.Namespace:
@@ -155,12 +160,16 @@ def parse_args() -> argparse.Namespace:
     group.add_argument("--patience", type=int, default=25)
     group.add_argument("--num_workers", type=int, default=8)
     group.add_argument("--seed", type=int, default=42)
-    # resolve_args runs per dataset in main(), since it depends on dataset_dir.
+    # Not calling resolve_args here: it depends on dataset_dir, so main() calls it once per dataset.
     return parser.parse_args()
 
 
 def make_loaders(args: argparse.Namespace, fold: str):
-    """Build train/val loaders with the same data as finetuning.py, but always shuffle the training set."""
+    """Building the train and val loaders on the same data as finetuning.py.
+
+    Unlike finetuning.py, which does not shuffle the k-fold training splits, always shuffling
+    the training set.
+    """
     transforms = Transforms(args)
     train_split, val_split = ("train+kfold", "val+kfold") if args.kcv else ("train+finetune", "val+finetune")
     k = fold_index(fold)
@@ -175,7 +184,10 @@ def make_loaders(args: argparse.Namespace, fold: str):
 
 @torch.no_grad()
 def validation_metrics(model: CNNClassifier, val_loader) -> dict:
-    """Val CE loss and Val Accuracy of the model as it is now, computed as in validation_step."""
+    """Computing Val CE loss and Val Accuracy of the model as it is now, the same way validation_step does.
+
+    Needed because trainer.callback_metrics holds the last epoch, not the restored best one.
+    """
     logits, labels = model._collect_logits(val_loader)
     logits = logits / model.temperature
     loss = F.cross_entropy(logits, labels, weight=model.class_weights, label_smoothing=model.label_smoothing)
@@ -184,7 +196,7 @@ def validation_metrics(model: CNNClassifier, val_loader) -> dict:
 
 
 def write_summary(path, model, args, temperature: float, final_metrics: dict) -> None:
-    """Same format as finetuning.py: performance.py parses the lines after 'FINAL METRICS'."""
+    """Writing summary.txt in finetuning.py's format: performance.py parses the lines after 'FINAL METRICS'."""
     rule = "=" * 80
     with open(path, "w") as f:
         f.write(f"MODEL SUMMARY\n{rule}\n{ModelSummary(model, max_depth=-1)}\n")
@@ -219,18 +231,20 @@ def train_one(args: argparse.Namespace, fold: str) -> None:
                    TQDMProgressBar(refresh_rate=2)],
     )
     trainer.fit(model, train_loader, val_loader)
-    final_metrics = dict(trainer.callback_metrics)  # last epoch, as in finetuning.py
+    final_metrics = dict(trainer.callback_metrics)  # last epoch's metrics, as finetuning.py reports them
 
-    # Lightning leaves the last-epoch weights in memory: go back to the best epoch.
+    # Reloading the best epoch. After fit(), Lightning keeps the last epoch's weights in memory,
+    # and calibrating and saving those instead of the best epoch was a bug.
     best = torch.load(checkpoint.best_model_path, map_location="cpu", weights_only=False)
     model.load_state_dict(best["state_dict"])
     logger.info(f"Restored best epoch from {checkpoint.best_model_path} "
                 f"({args.monitor} = {checkpoint.best_model_score.item():.4f})")
 
+    # Calibrating and saving on one process only, in case training ran on several GPUs.
     if not trainer.is_global_zero:
         return
     model.to("cuda" if torch.cuda.is_available() else "cpu")
-    # Both validation metrics of the selected epoch (before calibration), whichever one was monitored.
+    # Recording both validation metrics of the best epoch before calibration, whichever one was monitored.
     final_metrics.update({f"Best {k}": v for k, v in validation_metrics(model, val_loader).items()})
     temperature = model.calibrate_temperature(val_loader)
     logger.info(f"Calibrated temperature: {temperature:.4f}")

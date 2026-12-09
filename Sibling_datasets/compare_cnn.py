@@ -1,6 +1,6 @@
-"""Comparison graphs for SimpleCNN runs across sibling datasets and folds.
+"""Drawing comparison graphs of SimpleCNN runs across sibling datasets and folds.
 
-Reads the tables that evaluate_cnn.py writes to the results folder and draws:
+Reading the tables that evaluate_cnn.py writes to the results folder and drawing:
 
     test_metrics_by_dataset.png    accuracy, precision, recall, F1, AUC: mean +- std over folds, one dot per fold
     calibration_by_dataset.png     ECE and Brier score (lower is better), same layout
@@ -9,7 +9,7 @@ Reads the tables that evaluate_cnn.py writes to the results folder and draws:
     fold_heatmaps.png              test accuracy and AUC for every dataset x fold
     val_vs_test_accuracy.png       best validation accuracy against test accuracy, one dot per run
 
-Can be run on its own to redraw the graphs without evaluating again:
+Running on its own redraws the graphs without evaluating again:
     python compare_cnn.py --results_dir C:\\abalaji_hiv\\SSL_HIV\\MODELS\\CNN-scratch\\F-CNN-01_results
 """
 import argparse
@@ -22,7 +22,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-# Categorical hues in fixed order (one per dataset, the same in every figure), plus chart ink.
+# Giving each dataset one hue in a fixed order, so it keeps its colour in every figure; then text and grid greys.
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 INK, INK_2, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
 SEQUENTIAL = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]
@@ -56,11 +56,12 @@ plt.rcParams.update({
 
 
 def version_key(tag: str) -> int:
+    """Sorting V7 before V10, which a string sort would not do."""
     return int(tag[1:]) if tag[1:].isdigit() else 0
 
 
 def dataset_colors(datasets) -> dict:
-    """Colour follows the dataset: assigned in version order, so V7 is always the first hue."""
+    """Assigning colours in version order, so V7 always gets the first hue whichever datasets are plotted."""
     ordered = sorted(set(datasets), key=version_key)
     if len(ordered) > len(SERIES):
         raise ValueError(f"{len(ordered)} datasets but only {len(SERIES)} distinguishable colours")
@@ -69,7 +70,7 @@ def dataset_colors(datasets) -> dict:
 
 def _dot_bar_panels(runs: pd.DataFrame, metrics: dict, colors: dict, title: str, out: Path,
                     ylim=None) -> None:
-    """One panel per metric: bar = mean over folds, whisker = std, dots = individual folds."""
+    """Drawing one panel per metric: bar = mean over folds, whisker = std, dot = one fold."""
     datasets = sorted(runs["dataset"].unique(), key=version_key)
     metrics = {k: v for k, v in metrics.items() if k in runs and runs[k].notna().any()}
     fig, axes = plt.subplots(1, len(metrics), figsize=(3.2 * len(metrics), 3.6), squeeze=False)
@@ -91,7 +92,7 @@ def _dot_bar_panels(runs: pd.DataFrame, metrics: dict, colors: dict, title: str,
         if ylim:
             lo = min(ylim[0], np.nanmin(runs[key]) - 0.05)
             ax.set_ylim(max(0, lo), ylim[1])
-        # Mean value at the foot of each bar, clear of the whiskers and dots.
+        # Writing the mean at the foot of each bar, where the whiskers and dots never reach.
         bottom, top = ax.get_ylim()
         for i, d in enumerate(datasets):
             values = runs.loc[runs["dataset"] == d, key].dropna()
@@ -123,8 +124,11 @@ def plot_roc(runs, roc: pd.DataFrame, colors, out_dir: Path) -> None:
     for d in sorted(roc["dataset"].unique(), key=version_key):
         curves = []
         for _, run in roc[roc["dataset"] == d].groupby("fold"):
+            # Interpolating each fold onto a common FPR grid before averaging ("vertical averaging",
+            # Fawcett 2006, section 8: https://doi.org/10.1016/j.patrec.2005.10.010).
             run = run.sort_values(["fpr", "tpr"])
             tpr = np.interp(grid, run["fpr"], run["tpr"])
+            # Pinning the curve to (0, 0): np.interp starts at the first measured TPR, which can be above 0.
             tpr[0] = 0.0
             curves.append(tpr)
         mean = np.mean(curves, axis=0)
@@ -154,7 +158,7 @@ def plot_training_curves(curves: pd.DataFrame, colors, out_dir: Path) -> None:
     for ax, metric in zip(axes[0], panels):
         df = curves[curves["metric"] == metric]
         for d in sorted(df["dataset"].unique(), key=version_key):
-            # Folds can stop early at different epochs: average over the folds still running.
+            # Averaging only over the folds still running at each epoch: early stopping ends folds at different epochs.
             per_epoch = df[df["dataset"] == d].groupby("epoch")["value"].mean()
             ax.plot(per_epoch.index + 1, per_epoch.values, color=colors[d], linewidth=2, label=d)
         ax.set_title(metric)
@@ -187,6 +191,7 @@ def plot_fold_heatmaps(runs, out_dir: Path) -> None:
         for (r, c), v in np.ndenumerate(table.to_numpy()):
             if np.isnan(v):
                 continue
+            # Switching to white text on the darker part of the colour scale.
             dark = hi > lo and (v - lo) / (hi - lo) > 0.55
             ax.text(c, r, f"{v:.3f}", ha="center", va="center", fontsize=8.5, color="white" if dark else INK)
         ax.set_title(f"Test {TEST_METRICS[key]} per fold", loc="left")
@@ -219,7 +224,7 @@ def plot_val_vs_test(runs, colors, out_dir: Path) -> None:
 
 
 def summarise(runs: pd.DataFrame) -> pd.DataFrame:
-    """Mean and std over folds of every numeric column, one row per dataset."""
+    """Computing the mean and std over folds of every numeric column, one row per dataset."""
     numeric = runs.drop(columns=["fold"]).select_dtypes("number").columns
     table = runs.groupby("dataset")[list(numeric)].agg(["mean", "std"])
     table.columns = [f"{metric} {stat}" for metric, stat in table.columns]

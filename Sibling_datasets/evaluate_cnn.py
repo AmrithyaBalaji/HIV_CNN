@@ -1,6 +1,6 @@
-"""Evaluate SimpleCNN runs with the metrics and plots from performance.py, then compare them.
+"""Evaluating SimpleCNN runs with the metrics and plots of performance.py, then comparing them.
 
-Like train_cnn.py, it goes through every Merged_datasets_V* folder except V9, on all 5 folds.
+Like train_cnn.py, going through every Merged_datasets_V* folder except V9, on all 5 folds.
 Each run gets <run_dir>/performance_output/ as before (training curves, confusion matrix,
 ROC/AUC, reliability diagram, confidence histogram, text summary). When both a plain run
 and its k-fold runs exist, the plain run also gets the model-vs-CV comparison.
@@ -43,10 +43,11 @@ MONITORS = ["Train Acc", "Val Accuracy", "Cross Entropy loss", "Val CE loss"]
 
 
 class CNNPerformance(ModelPerformance):
-    """ModelPerformance with SimpleCNN in place of the SimCLR ResNet-50. All metrics and plots are inherited."""
+    """ModelPerformance with SimpleCNN in place of the SimCLR ResNet-50; every metric and plot is inherited unchanged."""
 
     def __init__(self, args: argparse.Namespace, fold: str = ""):
-        # The parent __init__ builds a ResNet-50 backbone, so it is skipped; these are the attributes it sets.
+        # Skipping ModelPerformance.__init__, which builds the ResNet-50 backbone, and setting the
+        # attributes it would set. Keep this in sync if performance.py gains new attributes.
         self.args = args
         self.fold = fold
         self.metrics = {}
@@ -57,6 +58,7 @@ class CNNPerformance(ModelPerformance):
         self.load_model()
 
     def load_model(self, fold: str = ""):
+        # `fold` is unused (self.fold is): kept to match ModelPerformance.load_model.
         path = run_dir(self.args, self.fold) / final_ckpt_name(self.args)
         logger.info(f"Loading model from {path}")
         self.model = CNNClassifier()
@@ -75,7 +77,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--results_dir", type=Path, default=None,
                         help="Folder for the combined results and comparison graphs. "
                              "Defaults to <model_root>/<pretext_id>/<finetuning_id>_results.")
-    # resolve_args runs per dataset in main(), since it depends on dataset_dir.
+    # Not calling resolve_args here: it depends on dataset_dir, so main() calls it once per dataset.
     args = parser.parse_args()
     if args.results_dir is None:
         args.results_dir = Path(args.model_root, args.pretext_id, f"{args.finetuning_id}_results")
@@ -87,8 +89,8 @@ def all_fold_summaries_exist(args: argparse.Namespace) -> bool:
 
 
 def latest_event_dir(args: argparse.Namespace, fold: str) -> Path:
-    """Newest F-logs/version_N of a run, relative to the run directory."""
-    # Folders only: performance.py writes a version_N.csv next to each of them.
+    """Finding the newest F-logs/version_N of a run, relative to the run directory."""
+    # Filtering to folders: performance.py writes a version_N.csv next to each one, which the glob also matches.
     versions = [p for p in (run_dir(args, fold) / "F-logs").glob("version_*") if p.is_dir()]
     versions.sort(key=lambda p: int(p.name.split("_")[-1]))
     if not versions:
@@ -97,7 +99,7 @@ def latest_event_dir(args: argparse.Namespace, fold: str) -> Path:
 
 
 def evaluate_run(args: argparse.Namespace, fold: str, event: Path | None) -> CNNPerformance:
-    # performance.py reads the TensorBoard run from args.event.
+    # Passing the TensorBoard run through args.event, the only place performance.py reads it from.
     args.event = event or latest_event_dir(args, fold)
     logger.info(f"Plotting training curves from {run_dir(args, fold) / args.event}")
     events_to_csv(args, fold=fold)
@@ -123,17 +125,15 @@ def evaluate_run(args: argparse.Namespace, fold: str, event: Path | None) -> CNN
     return perf
 
 
-# ---------- Gathering results ---------- #
-
 def run_record(tag: str, fold: str, perf: CNNPerformance) -> tuple[dict, pd.DataFrame, pd.DataFrame]:
-    """One results row, the ROC points and the per-epoch curves of a run."""
+    """Collecting a run's results row, ROC points and per-epoch curves."""
     m = perf.metrics
     fold_label = fold_index(fold) if fold else "full"
     row = {"dataset": tag, "fold": fold_label,
            "accuracy": m.get("accuracy"), "precision": m.get("precision"), "recall": m.get("recall"),
            "f1_score": m.get("f1_score"), "auc_roc": m["auc_roc"][0] if "auc_roc" in m else None,
            "brier_score": m.get("brier_score"), "ece": m.get("ece")}
-    # Final validation metrics from summary.txt (Val Accuracy, Best Val Accuracy, ...).
+    # Adding the final validation metrics parsed from summary.txt (Val Accuracy, Best Val Accuracy, ...).
     row.update(m.get("model") or {})
 
     roc = pd.DataFrame({"dataset": tag, "fold": fold_label, "fpr": [], "tpr": []})
@@ -149,7 +149,7 @@ def run_record(tag: str, fold: str, perf: CNNPerformance) -> tuple[dict, pd.Data
 
 
 def copy_run_outputs(args: argparse.Namespace, fold: str, tag: str, results_dir: Path) -> None:
-    """Copy the run's performance_output/ and summary.txt to <results_dir>/runs/<V>/fold_<k>/."""
+    """Copying the run's performance_output/ and summary.txt to <results_dir>/runs/<V>/fold_<k>/."""
     src = run_dir(args, fold)
     dst = results_dir / "runs" / tag / (f"fold_{fold_index(fold)}" if fold else "full")
     if (src / args.output).is_dir():
@@ -162,7 +162,8 @@ def copy_run_outputs(args: argparse.Namespace, fold: str, tag: str, results_dir:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s: %(message)s")
     base_args = parse_args()
-    # performance.py builds the test set with finetuning.IndexableDataset; use the data_cnn equivalent.
+    # Monkey-patching: performance.py builds the test set with finetuning.IndexableDataset, and this
+    # swaps in the data_cnn equivalent without editing performance.py.
     performance.IndexableDataset = BinDataset
     results_dir = Path(base_args.results_dir)
     results_dir.mkdir(parents=True, exist_ok=True)
@@ -172,7 +173,9 @@ def main() -> None:
     rows, rocs, curves, skipped = [], [], [], []
     for dataset_dir in datasets:
         args = per_dataset_args(base_args, dataset_dir)
-        # performance.py reads a module-level `args` in confusion_matrix_from_bin and plot_training_evolution.
+        # Setting performance.py's module-level `args`: confusion_matrix_from_bin and
+        # plot_training_evolution read that global instead of self.args.
+        # TODO: remove once performance.py uses self.args in both methods.
         performance.args = args
         tag = dataset_tag(dataset_dir)
         for fold in folds_to_run(args):

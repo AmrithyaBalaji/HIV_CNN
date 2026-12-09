@@ -15,6 +15,7 @@ HIV_CNN/
 │   ├── train_cnn.py               trains every dataset version and fold, then calibrates
 │   ├── evaluate_cnn.py            test-set metrics and plots via performance.py, results tables
 │   ├── compare_cnn.py             comparison graphs across dataset versions and folds
+│   ├── screen_drugs_cnn.py        ranks the drugs of a screening bin with every trained run
 │   ├── finetuning.py              SimCLR ResNet-50 fine-tuning (reference pipeline)
 │   ├── performance.py             shared metrics and plotting (ModelPerformance)
 │   ├── Datasets_tools.ipynb       utilities to inspect and fix .bin datasets
@@ -82,7 +83,12 @@ python evaluate_cnn.py --finetuning_id F-CNN-01
 
 # Redraw the comparison graphs without evaluating again
 python compare_cnn.py --results_dir <model_root>/CNN-scratch/F-CNN-01_results
+
+# Drug screening: score every drug with every trained run, rank by the mean over runs
+python screen_drugs_cnn.py --finetuning_id F-CNN-01 --drug_bin_path <screen>_x.bin --drug_hot_encoding <Drug_hot_encoding>.bin
 ```
+
+For each drug and run, `screen_drugs_cnn.py` computes the same numbers as `performance.test_screening_drugs`: **score** is the % of the drug's images predicted NI, **p** is the mean calibrated probability of NI, and **product** is score × p (0–100). Drugs are ranked by the mean product over all sibling datasets and folds. `--condition_index 1` scores HIV instead of NI.
 
 Training options: `--epochs` (150), `--batch_size` (32), `--lr` (3e-3), `--warmup_epochs` (5), `--weight_decay` (1e-4), `--label_smoothing` (0.05), `--dropout` (0.1), `--ema_decay` (0.995, 0 turns it off), `--monitor` (`Val CE loss`) with `--mode` (min), `--patience` (25), `--num_workers` (8), `--seed` (42). The values in brackets are the defaults.
 
@@ -100,6 +106,11 @@ MODELS/CNN-scratch/F-CNN-01_<V>[/<fold>]/
 MODELS/CNN-scratch/F-CNN-01_results/       written by evaluate_cnn.py
     results_per_run.csv, results_by_dataset.csv, roc_curves.csv, training_curves.csv
     graphs/                                comparison plots from compare_cnn.py
+
+MODELS/CNN-scratch/F-CNN-01_drug_screening/   written by screen_drugs_cnn.py
+    drug_scores_per_run.csv                score, p, product per drug x dataset x fold
+    drug_ranking.csv                       mean ± std over runs, mean product per dataset
+    graphs/                                drug_ranking, score_vs_probability, sibling_agreement
 ```
 
 ## More detail

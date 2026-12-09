@@ -1,13 +1,11 @@
-"""A small CNN trained from scratch, as a baseline for the SimCLR ResNet-50 in finetuning.py.
+"""SimpleCNN and its Lightning module: the from-scratch baseline for the SimCLR ResNet-50 in finetuning.py.
 
-Similar to SimCLR_eval: class-weighted
-cross-entropy with label smoothing, AdamW, the same logged metric names, and post-hoc
-temperature scaling. On top of that:
-    - the learning rate warms up linearly for `warmup_epochs`, then follows a cosine curve
-      down to 5% of its peak, updated every step;
-    - an exponential moving average (EMA) of the weights is kept. Validation, checkpoint
-      selection, calibration and evaluation all use the EMA weights, which are smoother
-      than the raw weights of any single epoch.
+Following SimCLR_eval for the loss (class-weighted cross-entropy with label smoothing), the
+optimiser (AdamW), the logged metric names and post-hoc temperature scaling, and adding:
+    - a linear warmup over `warmup_epochs`, then a cosine decay to 5% of the peak learning
+      rate, stepped every batch (cosine annealing without restarts, https://arxiv.org/abs/1608.03983);
+    - an exponential moving average (EMA) of the weights, used for validation, checkpoint
+      selection, calibration and evaluation because it is less noisy than any single epoch.
 """
 import copy
 import math
@@ -21,7 +19,10 @@ from torch.optim.lr_scheduler import LambdaLR
 
 
 def conv_block(in_channels: int, out_channels: int) -> nn.Sequential:
-    """Two 3x3 conv-BN-ReLU layers, then 2x2 max pooling (halves height and width)."""
+    """Two 3x3 conv-BN-ReLU layers, then a 2x2 max-pool halving height and width.
+
+    The convolutions have no bias because the BatchNorm right after them adds its own shift.
+    """
     return nn.Sequential(
         nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False),
         nn.BatchNorm2d(out_channels),
@@ -34,10 +35,10 @@ def conv_block(in_channels: int, out_channels: int) -> nn.Sequential:
 
 
 class SimpleCNN(nn.Module):
-    """(N, 3, 224, 224) images -> (N, num_classes) logits.
+    """Mapping (N, 3, 224, 224) images to (N, num_classes) logits, with about 1.2M parameters.
 
-    Four blocks take 224 -> 112 -> 56 -> 28 -> 14, then global average pooling
-    and a linear classifier. About 1.2M parameters.
+    The four blocks take 224 -> 112 -> 56 -> 28 -> 14; global average pooling then makes the
+    linear classifier independent of the input size.
     """
 
     def __init__(self, channels=(32, 64, 128, 256), num_classes: int = 2, dropout: float = 0.3):
@@ -72,15 +73,17 @@ class CNNClassifier(pl.LightningModule):
         self.ema_decay = ema_decay
         self.net = SimpleCNN(dropout=dropout)
 
-        # EMA copy of `net`: updated after every training step, never by the optimizer.
+        # Keeping the EMA copy out of the optimizer (configure_optimizers only passes self.net);
+        # _update_ema moves it towards `net` after every training step.
         self.ema_net = copy.deepcopy(self.net)
         self.ema_net.requires_grad_(False)
 
-        # Stored in the checkpoint so the loss can be reproduced after loading.
+        # Registering the weights as a buffer: saved in the checkpoint and moved by .to(device), never trained.
         weights = torch.ones(2) if class_weights is None else class_weights.detach().clone().float()
         self.register_buffer("class_weights", weights)
 
-        # Fitted only by calibrate_temperature(), never by the training optimizer.
+        # Storing log T rather than T keeps the temperature positive while LBFGS fits it. Only
+        # calibrate_temperature() changes it (temperature scaling: https://arxiv.org/abs/1706.04599).
         self.log_temperature = nn.Parameter(torch.zeros(1), requires_grad=False)
 
     @property
@@ -88,27 +91,31 @@ class CNNClassifier(pl.LightningModule):
         return self.log_temperature.exp()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # Training steps use the raw weights; everything in eval mode uses the EMA weights.
+        # Switching on self.training: training steps use the raw weights, and everything in eval
+        # mode (validation, calibration, evaluation, drug screening) uses the EMA weights.
         net = self.net if self.training else self.ema_net
         return net(x) / self.temperature
 
     @torch.no_grad()
     def _update_ema(self) -> None:
-        # Lower decay early on so the EMA is not dominated by the random initial weights.
+        # Warming up the decay so the random initial weights fade out quickly. Same schedule as
+        # tf.train.ExponentialMovingAverage with num_updates:
+        # https://www.tensorflow.org/api_docs/python/tf/train/ExponentialMovingAverage
         decay = min(self.ema_decay, (1 + self.global_step) / (10 + self.global_step))
         for ema, raw in zip(self.ema_net.parameters(), self.net.parameters()):
             ema.lerp_(raw, 1 - decay)
         for ema, raw in zip(self.ema_net.buffers(), self.net.buffers()):
             if ema.dtype.is_floating_point:
-                ema.lerp_(raw, 1 - decay)  # BatchNorm running mean / var
+                ema.lerp_(raw, 1 - decay)  # BatchNorm running mean and var, averaged like the weights
             else:
-                ema.copy_(raw)  # num_batches_tracked
+                ema.copy_(raw)  # num_batches_tracked is an integer counter, and lerp_ needs floats
 
     def on_train_batch_end(self, outputs, batch, batch_idx) -> None:
         self._update_ema()
 
     def load_state_dict(self, state_dict, strict: bool = True, **kwargs):
-        # Checkpoints saved before EMA was added have no ema_net weights: use the raw ones.
+        # Supporting checkpoints saved before the EMA was added: they have no ema_net.* keys,
+        # so copying the net.* weights into them.
         if not any(k.startswith("ema_net.") for k in state_dict):
             state_dict = dict(state_dict)
             state_dict.update({"ema_net." + k[len("net."):]: v
@@ -120,7 +127,7 @@ class CNNClassifier(pl.LightningModule):
         logits = self(x)
         loss = F.cross_entropy(logits, y, weight=self.class_weights, label_smoothing=self.label_smoothing)
         acc = (logits.argmax(dim=1) == y).float().mean()
-        # Same metric names as finetuning.py, so performance.py plots them unchanged.
+        # Keeping finetuning.py's metric names: performance.py looks them up by name.
         self.log(loss_name, loss, on_step=False, on_epoch=True, prog_bar=True, sync_dist=True)
         self.log(acc_name, acc, on_step=False, on_epoch=True, prog_bar=True, sync_dist=True)
         return loss
@@ -148,6 +155,7 @@ class CNNClassifier(pl.LightningModule):
 
     @torch.no_grad()
     def _collect_logits(self, loader) -> tuple[torch.Tensor, torch.Tensor]:
+        """Returning the EMA logits before temperature scaling, which calibrate_temperature fits on."""
         self.eval()
         logits, labels = [], []
         for x, y in loader:
@@ -156,7 +164,11 @@ class CNNClassifier(pl.LightningModule):
         return torch.cat(logits), torch.cat(labels)
 
     def calibrate_temperature(self, loader, max_iter: int = 50) -> float:
-        """Fit the temperature that minimises NLL on `loader` (usually the val set). Returns it."""
+        """Fitting the temperature that minimises the NLL on `loader` (the val set) and returning it.
+
+        Dividing the logits by one positive scalar never changes the argmax: only the confidences
+        (ECE, Brier score) change, never the predictions.
+        """
         logits, labels = self._collect_logits(loader)
         self.log_temperature.requires_grad_(True)
         optimizer = torch.optim.LBFGS([self.log_temperature], lr=0.01, max_iter=max_iter)
