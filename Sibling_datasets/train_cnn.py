@@ -160,6 +160,9 @@ def parse_args() -> argparse.Namespace:
     group.add_argument("--patience", type=int, default=25)
     group.add_argument("--num_workers", type=int, default=8)
     group.add_argument("--seed", type=int, default=42)
+    group.add_argument("--resume", action="store_true",
+                       help="Continue an interrupted run from F-checkpoints/last.ckpt, and skip runs "
+                            "(datasets or folds) whose Final.ckpt already exists.")
     # Not calling resolve_args here: it depends on dataset_dir, so main() calls it once per dataset.
     return parser.parse_args()
 
@@ -210,6 +213,9 @@ def write_summary(path, model, args, temperature: float, final_metrics: dict) ->
 def train_one(args: argparse.Namespace, fold: str) -> None:
     pl.seed_everything(args.seed, workers=True)
     out_dir = run_dir(args, fold)
+    if args.resume and (out_dir / final_ckpt_name(args)).exists():
+        logger.info(f"Skipping {out_dir}: {final_ckpt_name(args)} already exists")
+        return
     ckpt_dir = out_dir / "F-checkpoints"
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     logger.info(f"Training run {out_dir}")
@@ -230,7 +236,13 @@ def train_one(args: argparse.Namespace, fold: str) -> None:
                    EarlyStopping(monitor=args.monitor, mode=args.mode, patience=args.patience),
                    TQDMProgressBar(refresh_rate=2)],
     )
-    trainer.fit(model, train_loader, val_loader)
+    # Resuming restores weights (net and ema_net), optimizer, scheduler, epoch counter and the
+    # ModelCheckpoint / EarlyStopping state. Progress inside the interrupted epoch is lost.
+    last_ckpt = ckpt_dir / "last.ckpt"
+    ckpt_path = str(last_ckpt) if args.resume and last_ckpt.exists() else None
+    if ckpt_path:
+        logger.info(f"Resuming from {ckpt_path}")
+    trainer.fit(model, train_loader, val_loader, ckpt_path=ckpt_path)
     final_metrics = dict(trainer.callback_metrics)  # last epoch's metrics, as finetuning.py reports them
 
     # Reloading the best epoch. After fit(), Lightning keeps the last epoch's weights in memory,

@@ -163,6 +163,9 @@ Training arguments (defaults in brackets):
     --dropout (0.1)         --ema_decay (0.995)
     --monitor ("Val CE loss") with --mode (min)     --patience (25)
     --num_workers (8)       --seed (42)
+    --resume (off): continue an interrupted run from F-checkpoints/last.ckpt
+      and skip runs whose <pretext_id>_<finetuning_id>_Final.ckpt already
+      exists. Rerun with the same arguments plus --resume.
 
 resolve_args runs once per dataset and does two things:
   - It sets kcv_bins to <dataset_root>/<dataset_dir>/Folds if you didn't give one.
